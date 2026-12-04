@@ -194,9 +194,68 @@
             "von vorne",
             "neues gespräch"
           ]
+        },
+        {
+          "name": "AnbieterWechselIntent",
+          "slots": [
+            {
+              "name": "anbieter",
+              "type": "ANBIETER"
+            }
+          ],
+          "samples": [
+            "nimm {anbieter}",
+            "benutze {anbieter}",
+            "wechsle zu {anbieter}",
+            "wechsel zu {anbieter}",
+            "schalte auf {anbieter} um",
+            "schalte um auf {anbieter}",
+            "ich möchte mit {anbieter} sprechen",
+            "ich will mit {anbieter} reden",
+            "{anbieter} bitte"
+          ]
+        },
+        {
+          "name": "WerAntwortetIntent",
+          "slots": [],
+          "samples": [
+            "wer antwortet gerade",
+            "mit wem spreche ich",
+            "welcher assistent ist aktiv",
+            "welches modell ist aktiv"
+          ]
         }
       ],
-      "types": []
+      "types": [
+        {
+          "name": "ANBIETER",
+          "values": [
+            {
+              "id": "claude",
+              "name": {
+                "value": "claude",
+                "synonyms": [
+                  "clod",
+                  "klod",
+                  "klaud",
+                  "anthropic"
+                ]
+              }
+            },
+            {
+              "id": "mistral",
+              "name": {
+                "value": "mistral",
+                "synonyms": [
+                  "mistral ai",
+                  "le chat",
+                  "mistrall"
+                ]
+              }
+            }
+          ]
+        }
+      ]
     }
   }
 }
