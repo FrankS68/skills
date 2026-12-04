@@ -1,0 +1,202 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "claude chat",
+      "intents": [
+        {
+          "name": "FrageIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "frage {query}",
+            "erkläre {query}",
+            "erkläre mir {query}",
+            "erzähl mir {query}",
+            "erzähle mir {query}",
+            "sag mir {query}",
+            "ich möchte wissen {query}",
+            "ich will wissen {query}",
+            "ich habe eine frage {query}",
+            "beschreibe {query}",
+            "nenne mir {query}",
+            "gib mir {query}",
+            "schreib {query}",
+            "übersetze {query}",
+            "hilf mir {query}",
+            "und {query}",
+            "dann {query}"
+          ]
+        },
+        {
+          "name": "WasIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "was {query}"
+          ]
+        },
+        {
+          "name": "WerIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "wer {query}"
+          ]
+        },
+        {
+          "name": "WieIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "wie {query}"
+          ]
+        },
+        {
+          "name": "WarumIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "warum {query}",
+            "wieso {query}",
+            "weshalb {query}"
+          ]
+        },
+        {
+          "name": "WannIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "wann {query}"
+          ]
+        },
+        {
+          "name": "WoIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "wo {query}",
+            "woher {query}",
+            "wohin {query}"
+          ]
+        },
+        {
+          "name": "WelcheIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "welche {query}",
+            "welcher {query}",
+            "welches {query}"
+          ]
+        },
+        {
+          "name": "WievielIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "wie viel {query}",
+            "wie viele {query}"
+          ]
+        },
+        {
+          "name": "KannIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "kann {query}",
+            "können {query}",
+            "kannst du {query}"
+          ]
+        },
+        {
+          "name": "IstIntent",
+          "slots": [
+            {
+              "name": "query",
+              "type": "AMAZON.SearchQuery"
+            }
+          ],
+          "samples": [
+            "ist {query}",
+            "sind {query}",
+            "gibt es {query}"
+          ]
+        },
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": [
+            "fertig",
+            "danke das wars",
+            "tschüss"
+          ]
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "samples": []
+        },
+        {
+          "name": "NeuesThemaIntent",
+          "samples": [
+            "neues thema",
+            "vergiss das",
+            "von vorne",
+            "neues gespräch"
+          ]
+        }
+      ],
+      "types": []
+    }
+  }
+}
