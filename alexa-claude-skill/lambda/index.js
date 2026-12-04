@@ -1,7 +1,10 @@
 // Alexa-Skill "Claude Chat": leitet gesprochene Fragen an Claude oder Mistral weiter.
 // Umschalten im Gespräch mit "nimm Mistral" / "nimm Claude".
+//
+// Beide APIs werden direkt per HTTPS aufgerufen statt über das Anthropic-SDK:
+// Das SDK braucht Node 20+, Alexa-hosted Skills laufen aber auf einer älteren
+// Node-Version, und dort stürzt der Skill schon beim Laden ab.
 const Alexa = require("ask-sdk-core");
-const Anthropic = require("@anthropic-ai/sdk");
 const https = require("https");
 const config = require("./config");
 
@@ -22,9 +25,7 @@ const CLAUDE_EFFORT = config.EFFORT || "low";
 // Server-seitige Fallbacks bei Ablehnungen gibt es nicht für Haiku.
 const CLAUDE_FALLBACKS = !CLAUDE_MODEL.startsWith("claude-haiku");
 
-const anthropic = hasKey(config.ANTHROPIC_API_KEY)
-  ? new Anthropic({ apiKey: config.ANTHROPIC_API_KEY, timeout: TIMEOUT_MS, maxRetries: 0 })
-  : null;
+const CLAUDE_URL = "https://api.anthropic.com/v1/messages";
 
 const MISTRAL_MODEL = config.MISTRAL_MODEL || "mistral-small-latest";
 const MISTRAL_URL = "https://api.mistral.ai/v1/chat/completions";
@@ -38,37 +39,45 @@ class ProviderError extends Error {
   }
 }
 
+// HTTP-Status in eine Fehlerart übersetzen und bei Nicht-2xx werfen, sonst JSON liefern.
+function parseResponse(name, res) {
+  if (res.status < 200 || res.status >= 300) {
+    let kind =
+      res.status === 401 || res.status === 403 ? "auth" : res.status === 429 ? "rate" : "api";
+    // Anthropic meldet fehlendes Guthaben als 400, Mistral als 402.
+    if (res.status === 402 || /credit balance|insufficient|quota/i.test(res.text)) kind = "credit";
+    throw new ProviderError(kind, name + " HTTP " + res.status + ": " + res.text.slice(0, 300));
+  }
+  try {
+    return JSON.parse(res.text);
+  } catch (err) {
+    throw new ProviderError("api", name + " lieferte kein JSON", err);
+  }
+}
+
 async function askClaude(system, prompt) {
-  const params = {
+  const headers = {
+    "x-api-key": config.ANTHROPIC_API_KEY,
+    "anthropic-version": "2026-10-21",
+  };
+  const payload = {
     model: CLAUDE_MODEL,
     max_tokens: 1024,
-    system,
+    system: system,
     output_config: { effort: CLAUDE_EFFORT },
     messages: [{ role: "user", content: prompt }],
   };
-  let response;
-  try {
-    response = CLAUDE_FALLBACKS
-      ? await anthropic.beta.messages.create(
-          Object.assign({}, params, {
-            betas: ["server-side-fallback-2026-07-01"],
-            fallbacks: "default",
-          })
-        )
-      : await anthropic.messages.create(params);
-  } catch (err) {
-    if (err instanceof Anthropic.APIConnectionTimeoutError) throw new ProviderError("timeout", err.message, err);
-    if (err instanceof Anthropic.AuthenticationError) throw new ProviderError("auth", err.message, err);
-    if (err instanceof Anthropic.RateLimitError) throw new ProviderError("rate", err.message, err);
-    if (err instanceof Anthropic.APIConnectionError) throw new ProviderError("connection", err.message, err);
-    if (err instanceof Anthropic.APIError) throw new ProviderError("api", err.message, err);
-    throw err;
+  if (CLAUDE_FALLBACKS) {
+    // Lehnt das Modell aus Sicherheitsgründen ab, springt serverseitig ein anderes ein.
+    headers["anthropic-beta"] = "server-side-fallback-2026-07-01";
+    payload.fallbacks = "default";
   }
 
-  if (response.stop_reason === "refusal") {
+  const data = parseResponse("Claude", await postJson(CLAUDE_URL, headers, payload));
+  if (data.stop_reason === "refusal") {
     return "Dazu kann ich leider nichts sagen.";
   }
-  return response.content
+  return (data.content || [])
     .filter((block) => block.type === "text")
     .map((block) => block.text)
     .join(" ");
@@ -96,19 +105,26 @@ function postJson(url, headers, payload) {
           { "Content-Type": "application/json", Accept: "application/json", "Content-Length": Buffer.byteLength(body) },
           headers
         ),
-        timeout: TIMEOUT_MS,
       },
       (res) => {
         let text = "";
         res.setEncoding("utf8");
         res.on("data", (chunk) => (text += chunk));
-        res.on("end", () => resolve({ status: res.statusCode, text }));
+        res.on("end", () => {
+          clearTimeout(timer);
+          resolve({ status: res.statusCode, text: text });
+        });
       }
     );
-    req.on("timeout", () => req.destroy(new ProviderError("timeout", "Mistral timeout")));
-    req.on("error", (err) =>
-      reject(err instanceof ProviderError ? err : new ProviderError("connection", err.message, err))
+    // Gesamt-Timeout für Verbindung + Antwort (das timeout-Feld von https gilt nur für Leerlauf).
+    const timer = setTimeout(
+      () => req.destroy(new ProviderError("timeout", "Timeout nach " + TIMEOUT_MS + " ms")),
+      TIMEOUT_MS
     );
+    req.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err instanceof ProviderError ? err : new ProviderError("connection", err.message, err));
+    });
     req.end(body);
   });
 }
@@ -126,18 +142,7 @@ async function askMistral(system, prompt) {
       ],
     }
   );
-
-  if (res.status < 200 || res.status >= 300) {
-    const kind = res.status === 401 || res.status === 403 ? "auth" : res.status === 429 ? "rate" : "api";
-    throw new ProviderError(kind, "Mistral HTTP " + res.status + ": " + res.text.slice(0, 300));
-  }
-
-  let data;
-  try {
-    data = JSON.parse(res.text);
-  } catch (err) {
-    throw new ProviderError("api", "Mistral lieferte kein JSON", err);
-  }
+  const data = parseResponse("Mistral", res);
   const content = dig(data, "choices", 0, "message", "content");
   // content ist meist ein String, kann bei manchen Modellen aber ein Array von Teilen sein.
   if (Array.isArray(content)) {
@@ -150,7 +155,7 @@ async function askMistral(system, prompt) {
 }
 
 const PROVIDERS = {
-  claude: { name: "Claude", spoken: "Claude", ask: askClaude, ready: () => anthropic !== null },
+  claude: { name: "Claude", spoken: "Claude", ask: askClaude, ready: () => hasKey(config.ANTHROPIC_API_KEY) },
   mistral: { name: "Mistral", spoken: "Mistral", ask: askMistral, ready: () => hasKey(config.MISTRAL_API_KEY) },
 };
 
@@ -227,6 +232,8 @@ function errorSpeech(err, name) {
       return `Der API-Schlüssel für ${name} ist ungültig. Bitte prüfe die Datei config punkt j s.`;
     case "rate":
       return `${name} ist gerade ausgelastet oder das Guthaben ist aufgebraucht. Versuch es gleich noch einmal.`;
+    case "credit":
+      return `Auf deinem ${name}-Konto ist kein Guthaben mehr. Bitte lade in der Konsole des Anbieters Guthaben auf.`;
     case "connection":
       return `Ich erreiche ${name} gerade nicht.`;
     case "api":

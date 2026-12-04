@@ -1,13 +1,8 @@
 {
   "name": "alexa-claude-skill",
   "version": "1.0.0",
-  "description": "Alexa-Skill, der Fragen an Claude weiterleitet",
   "main": "index.js",
-  "engines": {
-    "node": ">=18"
-  },
   "dependencies": {
-    "@anthropic-ai/sdk": "latest",
     "ask-sdk-core": "^2.14.0",
     "ask-sdk-model": "^1.86.0"
   }
