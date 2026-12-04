@@ -2,12 +2,13 @@
 // Umschalten im Gespräch mit "nimm Mistral" / "nimm Claude".
 const Alexa = require("ask-sdk-core");
 const Anthropic = require("@anthropic-ai/sdk");
+const https = require("https");
 const config = require("./config");
 
 // Alexa wartet höchstens ~8 s auf den Skill. Lieber selbst sauber abbrechen
 // als stumm aus dem Skill zu fliegen. Kein Retry: dafür reicht die Zeit nicht.
 const TIMEOUT_MS = 7000;
-const HISTORY_TURNS = config.HISTORY_TURNS ?? 5;
+const HISTORY_TURNS = typeof config.HISTORY_TURNS === "number" ? config.HISTORY_TURNS : 5;
 const REPROMPT = "Noch eine Frage?";
 
 // ---------------------------------------------------------------------------
@@ -48,11 +49,12 @@ async function askClaude(system, prompt) {
   let response;
   try {
     response = CLAUDE_FALLBACKS
-      ? await anthropic.beta.messages.create({
-          ...params,
-          betas: ["server-side-fallback-2026-07-01"],
-          fallbacks: "default",
-        })
+      ? await anthropic.beta.messages.create(
+          Object.assign({}, params, {
+            betas: ["server-side-fallback-2026-07-01"],
+            fallbacks: "default",
+          })
+        )
       : await anthropic.messages.create(params);
   } catch (err) {
     if (err instanceof Anthropic.APIConnectionTimeoutError) throw new ProviderError("timeout", err.message, err);
@@ -72,41 +74,71 @@ async function askClaude(system, prompt) {
     .join(" ");
 }
 
-async function askMistral(system, prompt) {
-  let res;
-  try {
-    res = await fetch(MISTRAL_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Accept: "application/json",
-        Authorization: `Bearer ${config.MISTRAL_API_KEY}`,
+// Sicherer Zugriff auf verschachtelte Felder, z. B. dig(data, "choices", 0, "message").
+// (Ersetzt den ?.-Operator, den der Editor der Alexa-Console nicht kennt.)
+function dig(obj) {
+  for (let i = 1; i < arguments.length; i++) {
+    if (obj === null || obj === undefined) return undefined;
+    obj = obj[arguments[i]];
+  }
+  return obj;
+}
+
+// HTTPS-POST mit Timeout, ohne fetch (läuft auch auf älteren Node-Versionen).
+function postJson(url, headers, payload) {
+  return new Promise((resolve, reject) => {
+    const body = JSON.stringify(payload);
+    const req = https.request(
+      url,
+      {
+        method: "POST",
+        headers: Object.assign(
+          { "Content-Type": "application/json", Accept: "application/json", "Content-Length": Buffer.byteLength(body) },
+          headers
+        ),
+        timeout: TIMEOUT_MS,
       },
-      body: JSON.stringify({
-        model: MISTRAL_MODEL,
-        max_tokens: 1024,
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: prompt },
-        ],
-      }),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-  } catch (err) {
-    if (err.name === "TimeoutError" || err.name === "AbortError") {
-      throw new ProviderError("timeout", "Mistral timeout", err);
+      (res) => {
+        let text = "";
+        res.setEncoding("utf8");
+        res.on("data", (chunk) => (text += chunk));
+        res.on("end", () => resolve({ status: res.statusCode, text }));
+      }
+    );
+    req.on("timeout", () => req.destroy(new ProviderError("timeout", "Mistral timeout")));
+    req.on("error", (err) =>
+      reject(err instanceof ProviderError ? err : new ProviderError("connection", err.message, err))
+    );
+    req.end(body);
+  });
+}
+
+async function askMistral(system, prompt) {
+  const res = await postJson(
+    MISTRAL_URL,
+    { Authorization: "Bearer " + config.MISTRAL_API_KEY },
+    {
+      model: MISTRAL_MODEL,
+      max_tokens: 1024,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: prompt },
+      ],
     }
-    throw new ProviderError("connection", err.message, err);
-  }
+  );
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
+  if (res.status < 200 || res.status >= 300) {
     const kind = res.status === 401 || res.status === 403 ? "auth" : res.status === 429 ? "rate" : "api";
-    throw new ProviderError(kind, `Mistral HTTP ${res.status}: ${body.slice(0, 300)}`);
+    throw new ProviderError(kind, "Mistral HTTP " + res.status + ": " + res.text.slice(0, 300));
   }
 
-  const data = await res.json();
-  const content = data?.choices?.[0]?.message?.content;
+  let data;
+  try {
+    data = JSON.parse(res.text);
+  } catch (err) {
+    throw new ProviderError("api", "Mistral lieferte kein JSON", err);
+  }
+  const content = dig(data, "choices", 0, "message", "content");
   // content ist meist ein String, kann bei manchen Modellen aber ein Array von Teilen sein.
   if (Array.isArray(content)) {
     return content
@@ -229,7 +261,7 @@ const AskHandler = {
   canHandle(input) {
     return (
       Alexa.getRequestType(input.requestEnvelope) === "IntentRequest" &&
-      Object.hasOwn(LEAD_WORDS, Alexa.getIntentName(input.requestEnvelope))
+      Object.prototype.hasOwnProperty.call(LEAD_WORDS, Alexa.getIntentName(input.requestEnvelope))
     );
   },
   async handle(input) {
@@ -283,10 +315,10 @@ const SwitchProviderHandler = {
   handle(input) {
     const slot = Alexa.getSlot(input.requestEnvelope, "anbieter");
     // Aufgelöste ID aus dem Slot-Typ ANBIETER (Synonyme wie "le chat" -> mistral).
-    const resolved = slot?.resolutions?.resolutionsPerAuthority?.find(
-      (r) => r.status?.code === "ER_SUCCESS_MATCH"
-    )?.values?.[0]?.value?.id;
-    const key = resolved || (slot?.value || "").toLowerCase().trim();
+    const authorities = dig(slot, "resolutions", "resolutionsPerAuthority") || [];
+    const match = authorities.find((r) => dig(r, "status", "code") === "ER_SUCCESS_MATCH");
+    const resolved = dig(match, "values", 0, "value", "id");
+    const key = resolved || ((slot && slot.value) || "").toLowerCase().trim();
     const provider = PROVIDERS[key];
 
     if (!provider) {
